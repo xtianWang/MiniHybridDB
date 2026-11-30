@@ -1,0 +1,15 @@
+[project]
+name = "minihybriddb"
+version = "0.1.0"
+description = "Offline hybrid retrieval engine"
+requires-python = ">=3.10"
+dependencies = ["numpy", "fastapi", "uvicorn", "pydantic"]
+
+[project.optional-dependencies]
+dev = ["httpx", "pytest"]
+
+[project.scripts]
+minihybriddb-bench = "minihybriddb.bench:main"
+
+[tool.setuptools]
+packages = ["minihybriddb"]
