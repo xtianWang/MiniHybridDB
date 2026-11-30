@@ -17,6 +17,8 @@ class WALManager:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "wal.log"
         self.path.touch()
+        self._sync_directory()
+        self._failed = False
         self.snapshot_path = self.directory / "snapshot.pkl"
         self.seq = 0
         self.entries = 0
@@ -27,10 +29,23 @@ class WALManager:
             self.seq = max(self.seq, record["seq"])
             self.entries += 1
 
+    def _sync_directory(self) -> None:
+        if os.name == "posix":
+            fd = os.open(self.directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+    def _check_writable(self) -> None:
+        if self._failed:
+            raise OSError("Reopen the journal after a failed WAL rollback")
+
     def append(self, op: str, payload: dict) -> int:
         return self.append_batch([(op, payload)])
 
     def append_batch(self, operations: list[tuple[str, dict]]) -> int:
+        self._check_writable()
         if not operations:
             return self.seq
         lines = []
@@ -40,10 +55,19 @@ class WALManager:
             record = dict(seq=seq, op=op, payload=payload)
             record["crc"] = zlib.crc32(_encoded(record))
             lines.append(_encoded(record) + b"\n")
-        with self.path.open("ab") as stream:
-            stream.writelines(lines)
-            stream.flush()
-            os.fsync(stream.fileno())
+        offset = self.path.stat().st_size
+        try:
+            with self.path.open("ab") as stream:
+                stream.writelines(lines)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError:
+            self._failed = True
+            with self.path.open("rb+") as stream:
+                stream.truncate(offset)
+                os.fsync(stream.fileno())
+            self._failed = False
+            raise
         self.entries += len(lines)
         self.seq += len(lines)
         return self.seq
@@ -70,6 +94,7 @@ class WALManager:
                 yield record
 
     def save_snapshot(self, state: dict, last_seq: int) -> None:
+        self._check_writable()
         tmp = self.snapshot_path.with_suffix(".tmp")
         with tmp.open("wb") as stream:
             pickle.dump(last_seq, stream)
@@ -77,6 +102,7 @@ class WALManager:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, self.snapshot_path)
+        self._sync_directory()
         kept = 0
         tmp = self.path.with_suffix(".tmp")
         with tmp.open("wb") as stream:
@@ -88,6 +114,7 @@ class WALManager:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, self.path)
+        self._sync_directory()
         self.entries = kept
         self.seq = max(self.seq, last_seq)
 
