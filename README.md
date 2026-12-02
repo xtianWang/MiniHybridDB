@@ -32,21 +32,21 @@ Python / FastAPI → HybridEngine (RWLock)
 
 ## 实测基准
 
-2,000 个归一化随机向量，维度 64，100 个独立查询，cosine，seed 42。逐查询对比 NumPy 精确扫描，计时包含各检索函数的调用开销。此规模下连续数组扫描更快。
+在项目虚拟环境中运行：
 
-| Metric | Value |
-|---|---:|
-| Build (s) | 3.444 |
-| Build (vectors/s) | 580.8 |
-| Recall@10 | 0.974 |
-| HNSW QPS | 976.1 |
-| HNSW Mean (ms) | 1.0245 |
-| HNSW P50 (ms) | 0.9131 |
-| HNSW P95 (ms) | 1.7149 |
-| HNSW P99 (ms) | 2.5235 |
-| Brute-force QPS | 37181.6 |
-| Brute-force Mean (ms) | 0.0269 |
-| Brute-force P50 (ms) | 0.0239 |
-| Brute-force P95 (ms) | 0.0460 |
-| Brute-force P99 (ms) | 0.0610 |
-| Speedup | 0.0263x |
+```shell
+python -m minihybriddb.bench --sweep 16 32 64 128
+```
+
+Windows，Core i7-13700H，Python 3.14.6，NumPy 2.5.2。2,000 个 64 维归一化随机向量，100 个独立查询，cosine，seed 42。共用一张 HNSW 图（M=16，efConstruction=200）。每组先预热 10 次，再串行计时 100 次。QPS 为查询数除以检索总耗时。
+
+| 方法 | efSearch | Recall@10 | QPS | P50 (ms) | P95 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Brute-force | — | 1.000 | 33533.4 | 0.0285 | 0.0377 |
+| HNSW | 16 | 0.703 | 2075.2 | 0.4065 | 0.7892 |
+| HNSW | 32 | 0.882 | 1346.1 | 0.6312 | 1.4805 |
+| HNSW | 64 | 0.974 | 840.0 | 1.1236 | 1.7582 |
+| HNSW | 128 | 0.997 | 416.7 | 2.1892 | 4.3353 |
+| Hybrid | 64 | — | 664.2 | 1.3005 | 2.7778 |
+
+Recall@10 为向量检索与 NumPy 精确 Top 10 的平均重合比例。Hybrid 调用内存引擎，输入预生成向量和两个合成关键词（40 个主题、127 个标签），HNSW 与 BM25 各取 32 个候选，RRF 等权融合后返回 10 条。Hybrid 行仅评估检索性能，可用 `--ef-search` 调整其搜索宽度。
